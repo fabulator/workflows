@@ -1,0 +1,80 @@
+name: pnpm script
+
+# Installs a pnpm (mono)repo and runs a single package.json script.
+# Building block for pnpm-app.yml, usable on its own as well.
+# Without `recursive`, the job ends right after checkout when the root package.json has no such script.
+
+on:
+    workflow_call:
+        inputs:
+            script:
+                description: package.json script to run
+                type: string
+                required: true
+            recursive:
+                description: Run the script in every workspace package (`pnpm -r --if-present run <script>`)
+                type: boolean
+                default: false
+            node-version:
+                description: Node.js version
+                type: string
+                default: 26.13.1
+            pnpm-version:
+                description: pnpm version
+                type: string
+                default: '11'
+            registry-scope:
+                description: npm scope installed from GitHub Packages (used only with registry-token)
+                type: string
+                default: '@fabulator'
+        secrets:
+            registry-token:
+                description: Token with read:packages for private packages on npm.pkg.github.com
+                required: false
+
+permissions:
+    contents: read
+
+jobs:
+    run:
+        name: ${{ inputs.script }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        env:
+            NODE_AUTH_TOKEN: ${{ secrets.registry-token }}
+            SCRIPT: ${{ inputs.script }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Check script exists
+              id: script
+              run: |
+                  if [ "${{ inputs.recursive }}" = "true" ] || node -e 'process.exit(require("./package.json").scripts?.[process.env.SCRIPT] ? 0 : 1)'; then
+                    echo "present=true" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "::notice::No \"$SCRIPT\" script in package.json, skipping"
+                  fi
+            - name: Install pnpm
+              if: steps.script.outputs.present
+              uses: pnpm/action-setup@v6
+              with:
+                  version: ${{ inputs.pnpm-version }}
+                  run_install: false
+            - name: Use Node.js
+              if: steps.script.outputs.present
+              uses: actions/setup-node@v7
+              with:
+                  node-version: ${{ inputs.node-version }}
+                  cache: pnpm
+                  registry-url: ${{ env.NODE_AUTH_TOKEN != '' && 'https://npm.pkg.github.com' || '' }}
+                  scope: ${{ env.NODE_AUTH_TOKEN != '' && inputs.registry-scope || '' }}
+            - name: Install dependencies
+              if: steps.script.outputs.present
+              run: pnpm install --frozen-lockfile
+            - name: Run ${{ inputs.script }}
+              if: steps.script.outputs.present && !inputs.recursive
+              run: pnpm run "$SCRIPT"
+            - name: Run ${{ inputs.script }} in all packages
+              if: steps.script.outputs.present && inputs.recursive
+              run: pnpm -r --if-present run "$SCRIPT"
