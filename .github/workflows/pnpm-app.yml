@@ -1,0 +1,75 @@
+name: pnpm app
+
+# Lint, type check, test and build a pnpm (mono)repo that is not published to npm,
+# e.g. an application deployed as a Docker image. Deploying stays in the caller.
+# Each check is its own parallel job (pnpm-script.yml); missing scripts are skipped.
+
+on:
+    workflow_call:
+        inputs:
+            node-version:
+                description: Node.js version
+                type: string
+                default: 26.13.1
+            pnpm-version:
+                description: pnpm version
+                type: string
+                default: '11'
+            registry-scope:
+                description: npm scope installed from GitHub Packages (used only with registry-token)
+                type: string
+                default: '@fabulator'
+            build:
+                description: Run `pnpm -r --if-present run build`
+                type: boolean
+                default: true
+        secrets:
+            registry-token:
+                description: Token with read:packages for private packages on npm.pkg.github.com
+                required: false
+
+permissions:
+    contents: read
+
+jobs:
+    lint:
+        uses: ./.github/workflows/pnpm-script.yml
+        with:
+            script: lint
+            node-version: ${{ inputs.node-version }}
+            pnpm-version: ${{ inputs.pnpm-version }}
+            registry-scope: ${{ inputs.registry-scope }}
+        secrets:
+            registry-token: ${{ secrets.registry-token }}
+
+    typecheck:
+        uses: ./.github/workflows/pnpm-script.yml
+        with:
+            script: typecheck
+            node-version: ${{ inputs.node-version }}
+            pnpm-version: ${{ inputs.pnpm-version }}
+            registry-scope: ${{ inputs.registry-scope }}
+        secrets:
+            registry-token: ${{ secrets.registry-token }}
+
+    test:
+        uses: ./.github/workflows/pnpm-script.yml
+        with:
+            script: test
+            node-version: ${{ inputs.node-version }}
+            pnpm-version: ${{ inputs.pnpm-version }}
+            registry-scope: ${{ inputs.registry-scope }}
+        secrets:
+            registry-token: ${{ secrets.registry-token }}
+
+    build:
+        if: inputs.build
+        uses: ./.github/workflows/pnpm-script.yml
+        with:
+            script: build
+            recursive: true
+            node-version: ${{ inputs.node-version }}
+            pnpm-version: ${{ inputs.pnpm-version }}
+            registry-scope: ${{ inputs.registry-scope }}
+        secrets:
+            registry-token: ${{ secrets.registry-token }}

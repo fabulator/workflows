@@ -30,6 +30,49 @@ jobs:
 - `release-token` is a PAT allowed to push to the release branch (semantic-release commit + tag, GitHub release).
 - Inputs: `node-version` (default `26.13.1`), `release-branch` (default `master`).
 
+## pnpm app – lint, type check, test, build
+
+For pnpm (mono)repos that are deployed rather than published to npm. Deploy jobs stay in the caller and can `needs:` this job.
+
+```yaml
+name: CI
+
+on:
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    check:
+        uses: fabulator/workflows/.github/workflows/pnpm-app.yml@v1
+        with:
+            node-version: 24.x
+        secrets:
+            registry-token: ${{ secrets.G }} # only if private @fabulator packages are installed
+```
+
+- Runs `lint`, `typecheck`, `test` and `pnpm -r run build` (disable with `build: false`) as **parallel jobs**, each via `pnpm-script.yml`. A job whose script does not exist ends right after checkout.
+- Type checking is opt-in via a `"typecheck": "tsc --noEmit"` script, same as in the npm package workflow.
+- `registry-token` (optional) authenticates `registry-scope` (default `@fabulator`) on `npm.pkg.github.com`.
+- Inputs: `node-version` (default `26.13.1`), `pnpm-version` (default `11`), `registry-scope`, `build` (default `true`).
+
+## pnpm script – one script
+
+The building block of `pnpm app`: checkout, pnpm + Node.js, `pnpm install --frozen-lockfile`, `pnpm run <script>`. Use it directly for extra checks:
+
+```yaml
+jobs:
+    e2e:
+        uses: fabulator/workflows/.github/workflows/pnpm-script.yml@v1
+        with:
+            script: test:e2e
+        secrets:
+            registry-token: ${{ secrets.G }}
+```
+
+- Inputs: `script` (required), `recursive` (`pnpm -r --if-present run <script>`, default `false`) and the same `node-version`, `pnpm-version`, `registry-scope` as `pnpm app`.
+
 ## PR title
 
 `.github/workflows/pr-title.yml` in the repository:
