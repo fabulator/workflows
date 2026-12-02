@@ -2,7 +2,10 @@ name: pnpm script
 
 # Installs a pnpm (mono)repo and runs a single package.json script.
 # Building block for pnpm-app.yml, usable on its own as well.
-# Without `recursive`, the job ends right after checkout when the root package.json has no such script.
+# Without `recursive` or `filter`, the job ends right after checkout when the root package.json has no such script.
+#
+# No top-level `permissions`: a called workflow can only lower the caller's token permissions,
+# and `docker-image` needs `packages: write` from the caller.
 
 on:
     workflow_call:
@@ -15,66 +18,143 @@ on:
                 description: Run the script in every workspace package (`pnpm -r --if-present run <script>`)
                 type: boolean
                 default: false
+            filter:
+                description: Run the script only in the matching workspace packages (`pnpm --filter <filter> run <script>`)
+                type: string
+                default: ''
             node-version:
                 description: Node.js version
                 type: string
                 default: 26.13.1
             pnpm-version:
-                description: pnpm version
+                description: pnpm version, ignored when package.json pins pnpm in `packageManager`
                 type: string
                 default: '11'
+            node-options:
+                description: NODE_OPTIONS for install and the script, e.g. `--max-old-space-size=4096`
+                type: string
+                default: ''
             registry-scope:
                 description: npm scope installed from GitHub Packages (used only with registry-token)
                 type: string
                 default: '@fabulator'
+            build-cache-path:
+                description: Directories kept between runs (e.g. `apps/web/.next/cache`), one per line
+                type: string
+                default: ''
+            docker-file:
+                description: Dockerfile built after the script (with `docker-image`), the build context is the repository root
+                type: string
+                default: Dockerfile
+            docker-image:
+                description: Image tag to build and push after the script, e.g. `ghcr.io/owner/app:latest` (needs `packages:write`)
+                type: string
+                default: ''
+            timeout-minutes:
+                description: Job timeout
+                type: number
+                default: 15
         secrets:
             registry-token:
                 description: Token with read:packages for private packages on npm.pkg.github.com
                 required: false
 
-permissions:
-    contents: read
-
 jobs:
     run:
-        name: ${{ inputs.script }}
+        name: ${{ inputs.filter && format('{0} ({1})', inputs.script, inputs.filter) || inputs.script }}
         runs-on: ubuntu-latest
-        timeout-minutes: 15
+        timeout-minutes: ${{ inputs.timeout-minutes }}
         env:
-            NODE_AUTH_TOKEN: ${{ secrets.registry-token }}
+            # only a flag; the token itself is passed to the install step alone,
+            # so the script (and code of any dependency it runs) never sees it
+            HAS_REGISTRY_TOKEN: ${{ secrets.registry-token != '' }}
+            NODE_OPTIONS: ${{ inputs.node-options }}
+            NEXT_TELEMETRY_DISABLED: '1'
             SCRIPT: ${{ inputs.script }}
+            FILTER: ${{ inputs.filter }}
         steps:
             - uses: actions/checkout@v7
               with:
                   persist-credentials: false
-            - name: Check script exists
-              id: script
+            - name: Read package.json
+              id: package
               run: |
-                  if [ "${{ inputs.recursive }}" = "true" ] || node -e 'process.exit(require("./package.json").scripts?.[process.env.SCRIPT] ? 0 : 1)'; then
+                  if [ "${{ inputs.recursive }}" = "true" ] || [ -n "$FILTER" ] || node -e 'process.exit(require("./package.json").scripts?.[process.env.SCRIPT] ? 0 : 1)'; then
                     echo "present=true" >> "$GITHUB_OUTPUT"
                   else
                     echo "::notice::No \"$SCRIPT\" script in package.json, skipping"
                   fi
+                  # pnpm/action-setup fails when both `version` and a different `packageManager` are set
+                  if node -e 'process.exit(String(require("./package.json").packageManager).startsWith("pnpm@") ? 0 : 1)'; then
+                    echo "pins-pnpm=true" >> "$GITHUB_OUTPUT"
+                  fi
             - name: Install pnpm
-              if: steps.script.outputs.present
+              if: steps.package.outputs.present
               uses: pnpm/action-setup@v6
               with:
-                  version: ${{ inputs.pnpm-version }}
+                  version: ${{ !steps.package.outputs.pins-pnpm && inputs.pnpm-version || '' }}
                   run_install: false
             - name: Use Node.js
-              if: steps.script.outputs.present
+              if: steps.package.outputs.present
               uses: actions/setup-node@v7
               with:
                   node-version: ${{ inputs.node-version }}
                   cache: pnpm
-                  registry-url: ${{ env.NODE_AUTH_TOKEN != '' && 'https://npm.pkg.github.com' || '' }}
-                  scope: ${{ env.NODE_AUTH_TOKEN != '' && inputs.registry-scope || '' }}
+                  registry-url: ${{ env.HAS_REGISTRY_TOKEN == 'true' && 'https://npm.pkg.github.com' || '' }}
+                  scope: ${{ env.HAS_REGISTRY_TOKEN == 'true' && inputs.registry-scope || '' }}
+            # pnpm 12 verifies the lockfile against the supply-chain policies on every install (~10 s).
+            # Its log of verified lockfiles lives in the pnpm cache directory; restoring just that file
+            # (not the registry metadata next to it) skips the check for an unchanged lockfile.
+            - name: Locate pnpm lockfile verification log
+              if: steps.package.outputs.present
+              run: |
+                  cache_dir="$(pnpm cache path 2>/dev/null || true)"
+                  if [ -n "$cache_dir" ]; then
+                    echo "PNPM_VERIFIED_LOG=$cache_dir/lockfile-verified.jsonl" >> "$GITHUB_ENV"
+                  fi
+            - name: Cache pnpm lockfile verification log
+              if: steps.package.outputs.present && env.PNPM_VERIFIED_LOG != ''
+              uses: actions/cache@v6
+              with:
+                  path: ${{ env.PNPM_VERIFIED_LOG }}
+                  key: ${{ runner.os }}-pnpm-lockfile-verified-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: ${{ runner.os }}-pnpm-lockfile-verified-
             - name: Install dependencies
-              if: steps.script.outputs.present
+              if: steps.package.outputs.present
               run: pnpm install --frozen-lockfile
+              env:
+                  NODE_AUTH_TOKEN: ${{ secrets.registry-token }}
+            - name: Cache build
+              if: steps.package.outputs.present && inputs.build-cache-path != ''
+              uses: actions/cache@v6
+              with:
+                  path: ${{ inputs.build-cache-path }}
+                  # a new entry per commit, restored from the newest one with the same lockfile, then any
+                  key: ${{ runner.os }}-build-${{ inputs.script }}-${{ inputs.filter }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+                  restore-keys: |
+                      ${{ runner.os }}-build-${{ inputs.script }}-${{ inputs.filter }}-${{ hashFiles('pnpm-lock.yaml') }}-
+                      ${{ runner.os }}-build-${{ inputs.script }}-${{ inputs.filter }}-
             - name: Run ${{ inputs.script }}
-              if: steps.script.outputs.present && !inputs.recursive
+              if: steps.package.outputs.present && !inputs.recursive && !inputs.filter
               run: pnpm run "$SCRIPT"
+            - name: Run ${{ inputs.script }} in ${{ inputs.filter }}
+              if: steps.package.outputs.present && inputs.filter
+              run: pnpm --filter "$FILTER" run "$SCRIPT"
             - name: Run ${{ inputs.script }} in all packages
-              if: steps.script.outputs.present && inputs.recursive
+              if: steps.package.outputs.present && inputs.recursive && !inputs.filter
               run: pnpm -r --if-present run "$SCRIPT"
+            - name: Log in to ghcr.io
+              if: steps.package.outputs.present && inputs.docker-image
+              uses: docker/login-action@v4
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ github.token }}
+            - name: Build and push ${{ inputs.docker-image }}
+              if: steps.package.outputs.present && inputs.docker-image
+              env:
+                  DOCKER_FILE: ${{ inputs.docker-file }}
+                  DOCKER_IMAGE: ${{ inputs.docker-image }}
+              run: |
+                  docker build --file "$DOCKER_FILE" --tag "$DOCKER_IMAGE" .
+                  docker push "$DOCKER_IMAGE"

@@ -3,6 +3,7 @@ name: pnpm app
 # Lint, type check, test and build a pnpm (mono)repo that is not published to npm,
 # e.g. an application deployed as a Docker image. Deploying stays in the caller.
 # Each check is its own parallel job (pnpm-script.yml); missing scripts are skipped.
+# Builds of single apps (with a build cache or a Docker image) use pnpm-script.yml directly.
 
 on:
     workflow_call:
@@ -15,6 +16,10 @@ on:
                 description: pnpm version
                 type: string
                 default: '11'
+            node-options:
+                description: NODE_OPTIONS for every job, e.g. `--max-old-space-size=4096`
+                type: string
+                default: ''
             registry-scope:
                 description: npm scope installed from GitHub Packages (used only with registry-token)
                 type: string
@@ -38,6 +43,7 @@ jobs:
             script: lint
             node-version: ${{ inputs.node-version }}
             pnpm-version: ${{ inputs.pnpm-version }}
+            node-options: ${{ inputs.node-options }}
             registry-scope: ${{ inputs.registry-scope }}
         secrets:
             registry-token: ${{ secrets.registry-token }}
@@ -48,6 +54,7 @@ jobs:
             script: typecheck
             node-version: ${{ inputs.node-version }}
             pnpm-version: ${{ inputs.pnpm-version }}
+            node-options: ${{ inputs.node-options }}
             registry-scope: ${{ inputs.registry-scope }}
         secrets:
             registry-token: ${{ secrets.registry-token }}
@@ -58,6 +65,7 @@ jobs:
             script: test
             node-version: ${{ inputs.node-version }}
             pnpm-version: ${{ inputs.pnpm-version }}
+            node-options: ${{ inputs.node-options }}
             registry-scope: ${{ inputs.registry-scope }}
         secrets:
             registry-token: ${{ secrets.registry-token }}
@@ -70,6 +78,7 @@ jobs:
             recursive: true
             node-version: ${{ inputs.node-version }}
             pnpm-version: ${{ inputs.pnpm-version }}
+            node-options: ${{ inputs.node-options }}
             registry-scope: ${{ inputs.registry-scope }}
         secrets:
             registry-token: ${{ secrets.registry-token }}
