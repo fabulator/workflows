@@ -100,18 +100,23 @@ jobs:
                   cache: pnpm
                   registry-url: ${{ env.NODE_AUTH_TOKEN != '' && 'https://npm.pkg.github.com' || '' }}
                   scope: ${{ env.NODE_AUTH_TOKEN != '' && inputs.registry-scope || '' }}
-            # The pnpm cache directory holds the lockfile verification log: with it, an unchanged
-            # lockfile is not verified against the supply-chain policies again (pnpm 12+).
-            - name: Locate pnpm cache
+            # pnpm 12 verifies the lockfile against the supply-chain policies on every install (~10 s).
+            # Its log of verified lockfiles lives in the pnpm cache directory; restoring just that file
+            # (not the registry metadata next to it) skips the check for an unchanged lockfile.
+            - name: Locate pnpm lockfile verification log
               if: steps.package.outputs.present
-              run: echo "PNPM_CACHE_DIR=$(pnpm cache path 2>/dev/null || true)" >> "$GITHUB_ENV"
-            - name: Cache pnpm metadata
-              if: steps.package.outputs.present && env.PNPM_CACHE_DIR != ''
+              run: |
+                  cache_dir="$(pnpm cache path 2>/dev/null || true)"
+                  if [ -n "$cache_dir" ]; then
+                    echo "PNPM_VERIFIED_LOG=$cache_dir/lockfile-verified.jsonl" >> "$GITHUB_ENV"
+                  fi
+            - name: Cache pnpm lockfile verification log
+              if: steps.package.outputs.present && env.PNPM_VERIFIED_LOG != ''
               uses: actions/cache@v6
               with:
-                  path: ${{ env.PNPM_CACHE_DIR }}
-                  key: ${{ runner.os }}-pnpm-cache-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  restore-keys: ${{ runner.os }}-pnpm-cache-
+                  path: ${{ env.PNPM_VERIFIED_LOG }}
+                  key: ${{ runner.os }}-pnpm-lockfile-verified-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: ${{ runner.os }}-pnpm-lockfile-verified-
             - name: Install dependencies
               if: steps.package.outputs.present
               run: pnpm install --frozen-lockfile

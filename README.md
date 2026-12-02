@@ -74,7 +74,7 @@ jobs:
 
 - Inputs: `script` (required), `recursive` (`pnpm -r --if-present run <script>`, default `false`), `filter` (`pnpm --filter <filter> run <script>`), `timeout-minutes` (default `15`) and the same `node-version`, `pnpm-version`, `node-options`, `registry-scope` as `pnpm app`.
 - Next.js telemetry is disabled (`NEXT_TELEMETRY_DISABLED=1`).
-- The pnpm cache directory (`pnpm cache path`) is cached per lockfile. It holds pnpm 12's lockfile verification log, so an unchanged lockfile is not re-verified against the supply-chain policies on every install.
+- pnpm 12's lockfile verification log (`lockfile-verified.jsonl` in `pnpm cache path`) is cached per lockfile, so an unchanged lockfile is not re-verified against the supply-chain policies on every install (~10 s).
 - `build-cache-path`: directories restored before and saved after the script, e.g. `apps/web/.next/cache` (Next.js / Turbopack build cache). A new entry is saved per commit and restored from the newest one.
 - `docker-image` (+ `docker-file`, default `Dockerfile`): after the script, `docker build` from the repository root and push the image. Pushing to ghcr.io needs `packages: write` in the calling job.
 
