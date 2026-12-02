@@ -65,7 +65,9 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: ${{ inputs.timeout-minutes }}
         env:
-            NODE_AUTH_TOKEN: ${{ secrets.registry-token }}
+            # only a flag; the token itself is passed to the install step alone,
+            # so the script (and code of any dependency it runs) never sees it
+            HAS_REGISTRY_TOKEN: ${{ secrets.registry-token != '' }}
             NODE_OPTIONS: ${{ inputs.node-options }}
             NEXT_TELEMETRY_DISABLED: '1'
             SCRIPT: ${{ inputs.script }}
@@ -98,8 +100,8 @@ jobs:
               with:
                   node-version: ${{ inputs.node-version }}
                   cache: pnpm
-                  registry-url: ${{ env.NODE_AUTH_TOKEN != '' && 'https://npm.pkg.github.com' || '' }}
-                  scope: ${{ env.NODE_AUTH_TOKEN != '' && inputs.registry-scope || '' }}
+                  registry-url: ${{ env.HAS_REGISTRY_TOKEN == 'true' && 'https://npm.pkg.github.com' || '' }}
+                  scope: ${{ env.HAS_REGISTRY_TOKEN == 'true' && inputs.registry-scope || '' }}
             # pnpm 12 verifies the lockfile against the supply-chain policies on every install (~10 s).
             # Its log of verified lockfiles lives in the pnpm cache directory; restoring just that file
             # (not the registry metadata next to it) skips the check for an unchanged lockfile.
@@ -120,6 +122,8 @@ jobs:
             - name: Install dependencies
               if: steps.package.outputs.present
               run: pnpm install --frozen-lockfile
+              env:
+                  NODE_AUTH_TOKEN: ${{ secrets.registry-token }}
             - name: Cache build
               if: steps.package.outputs.present && inputs.build-cache-path != ''
               uses: actions/cache@v6
