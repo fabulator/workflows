@@ -55,7 +55,8 @@ jobs:
 - Runs `lint`, `typecheck`, `test` and `pnpm -r run build` (disable with `build: false`) as **parallel jobs**, each via `pnpm-script.yml`. A job whose script does not exist ends right after checkout.
 - Type checking is opt-in via a `"typecheck": "tsc --noEmit"` script, same as in the npm package workflow.
 - `registry-token` (optional) authenticates `registry-scope` (default `@fabulator`) on `npm.pkg.github.com`.
-- Inputs: `node-version` (default `26.13.1`), `pnpm-version` (default `11`), `registry-scope`, `build` (default `true`).
+- Inputs: `node-version` (default `26.13.1`), `pnpm-version` (default `11`, ignored when `packageManager` in `package.json` pins pnpm), `node-options`, `registry-scope`, `build` (default `true`).
+- To build single apps of a monorepo instead (with a build cache or a Docker image), pass `build: false` and call `pnpm-script.yml` per app.
 
 ## pnpm script – one script
 
@@ -71,7 +72,31 @@ jobs:
             registry-token: ${{ secrets.G }}
 ```
 
-- Inputs: `script` (required), `recursive` (`pnpm -r --if-present run <script>`, default `false`) and the same `node-version`, `pnpm-version`, `registry-scope` as `pnpm app`.
+- Inputs: `script` (required), `recursive` (`pnpm -r --if-present run <script>`, default `false`), `filter` (`pnpm --filter <filter> run <script>`), `timeout-minutes` (default `15`) and the same `node-version`, `pnpm-version`, `node-options`, `registry-scope` as `pnpm app`.
+- Next.js telemetry is disabled (`NEXT_TELEMETRY_DISABLED=1`).
+- The pnpm cache directory (`pnpm cache path`) is cached per lockfile. It holds pnpm 12's lockfile verification log, so an unchanged lockfile is not re-verified against the supply-chain policies on every install.
+- `build-cache-path`: directories restored before and saved after the script, e.g. `apps/web/.next/cache` (Next.js / Turbopack build cache). A new entry is saved per commit and restored from the newest one.
+- `docker-image` (+ `docker-file`, default `Dockerfile`): after the script, `docker build` from the repository root and push the image. Pushing to ghcr.io needs `packages: write` in the calling job.
+
+Build an app of a monorepo and push its image:
+
+```yaml
+jobs:
+    build:
+        permissions:
+            contents: read
+            packages: write
+        uses: fabulator/workflows/.github/workflows/pnpm-script.yml@v1
+        with:
+            script: build
+            filter: web
+            build-cache-path: apps/web/.next/cache
+            docker-file: apps/web/Dockerfile
+            docker-image: ghcr.io/owner/web:latest
+            timeout-minutes: 30
+        secrets:
+            registry-token: ${{ secrets.G }}
+```
 
 ## PR title
 
